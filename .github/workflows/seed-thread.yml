@@ -1,0 +1,30 @@
+# Creates a review thread authored by github-actions[bot], i.e. exactly what the
+# gemini-review-action produces with the default GITHUB_TOKEN. No Gemini involved:
+# this fixture is testing thread RESOLUTION, not review quality.
+name: seed thread
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.pulls.createReview({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              commit_id: context.payload.pull_request.head.sha,
+              event: 'COMMENT',
+              comments: [{
+                path: 'src/app.py',
+                line: 2,
+                body: '🟡 SEEDED BOT FINDING: `add` has no type hints.'
+              }]
+            });
+            core.info('seeded a bot-authored review thread');

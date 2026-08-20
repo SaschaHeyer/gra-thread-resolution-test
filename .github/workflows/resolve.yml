@@ -1,0 +1,73 @@
+# Runs the REAL threads.py from the feature branch, under GITHUB_TOKEN with
+# pull-requests: write — the exact permission model production would use.
+name: resolve threads
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number
+        required: true
+      path:
+        description: file path of the item to resolve
+        required: true
+      line:
+        description: line of the item to resolve
+        required: true
+      dry_run:
+        description: "true to report without mutating"
+        required: false
+        default: "false"
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the feature branch of the action
+        uses: actions/checkout@v4
+        with:
+          repository: SaschaHeyer/gemini-review-action
+          ref: feat/resolve-addressed-threads
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q requests pydantic
+      - name: Resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ inputs.pr }}
+          P: ${{ inputs.path }}
+          L: ${{ inputs.line }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          python - <<'PY'
+          import os, json
+          from gemini_review.threads import resolve_addressed_threads, fetch_review_threads
+          from gemini_review.schemas import ResolvedItem
+
+          headers = {"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                     "Accept": "application/vnd.github+json"}
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr = int(os.environ["PR"])
+
+          print("=== threads BEFORE ===")
+          for t in fetch_review_threads(repo, pr, headers):
+              c = t["comments"]["nodes"][0]
+              print(f"  {c['path']}:{c.get('originalLine')} author={c['author']['login']} "
+                    f"resolved={t['isResolved']} canResolve={t['viewerCanResolve']}")
+
+          item = ResolvedItem(description="fixed", path=os.environ["P"], line=int(os.environ["L"]))
+          out = resolve_addressed_threads(
+              repo, pr, headers, [item],
+              bot_logins={"github-actions[bot]"},
+              dry_run=os.environ["DRY"].lower() == "true",
+          )
+          print("RESOLVED:", out)
+
+          print("=== threads AFTER ===")
+          for t in fetch_review_threads(repo, pr, headers):
+              c = t["comments"]["nodes"][0]
+              print(f"  {c['path']}:{c.get('originalLine')} author={c['author']['login']} "
+                    f"resolved={t['isResolved']}")
+          PY

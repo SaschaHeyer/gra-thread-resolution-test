@@ -17,6 +17,10 @@ on:
         description: "true to report without mutating"
         required: false
         default: "false"
+      bot_logins:
+        description: "comma-separated logins treated as the reviewer; blank uses production reviewer_logins()"
+        required: false
+        default: ""
 jobs:
   resolve:
     runs-on: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -q requests pydantic
+      - run: pip install -q requests pydantic google-genai
       - name: Resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -40,10 +44,11 @@ jobs:
           P: ${{ inputs.path }}
           L: ${{ inputs.line }}
           DRY: ${{ inputs.dry_run }}
+          BOTS: ${{ inputs.bot_logins }}
         run: |
           python - <<'PY'
           import os, json
-          from gemini_review.threads import resolve_addressed_threads, fetch_review_threads
+          from gemini_review.threads import resolve_addressed_threads, fetch_review_threads, reviewer_logins
           from gemini_review.schemas import ResolvedItem
 
           headers = {"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
@@ -60,7 +65,8 @@ jobs:
           item = ResolvedItem(description="fixed", path=os.environ["P"], line=int(os.environ["L"]))
           out = resolve_addressed_threads(
               repo, pr, headers, [item],
-              bot_logins={"github-actions[bot]"},
+              bot_logins=({b.strip() for b in os.environ["BOTS"].split(",") if b.strip()}
+                          or reviewer_logins()),
               dry_run=os.environ["DRY"].lower() == "true",
           )
           print("RESOLVED:", out)

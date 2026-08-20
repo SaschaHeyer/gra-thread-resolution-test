@@ -1,0 +1,42 @@
+# Diagnostic: does GITHUB_TOKEN actually fail to resolve, or is viewerCanResolve
+# a false negative for the Actions token? Attempts the raw mutation regardless.
+name: probe resolve
+on:
+  workflow_dispatch:
+    inputs:
+      pr: {description: PR number, required: true}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ inputs.pr }}
+        run: |
+          Q='query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){reviewThreads(first:20){nodes{id isResolved viewerCanResolve comments(first:1){nodes{path originalLine author{login}}}}}}}}'
+          O=${GITHUB_REPOSITORY%/*}; N=${GITHUB_REPOSITORY#*/}
+          echo "--- viewer identity ---"
+          gh api graphql -f query='{viewer{login}}' || echo "  (viewer query failed)"
+          echo "--- threads ---"
+          gh api graphql -f query="$Q" -f o="$O" -f n="$N" -F p="$PR" > threads.json
+          cat threads.json | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)
+          for t in d['data']['repository']['pullRequest']['reviewThreads']['nodes']:
+              c=t['comments']['nodes'][0]
+              print(f\"  id={t['id']} {c['path']}:{c['originalLine']} author={c['author']['login']} resolved={t['isResolved']} viewerCanResolve={t['viewerCanResolve']}\")
+          "
+          TID=$(python3 -c "
+          import json
+          d=json.load(open('threads.json'))
+          for t in d['data']['repository']['pullRequest']['reviewThreads']['nodes']:
+              c=t['comments']['nodes'][0]
+              if c['author']['login'].startswith('github-actions'):
+                  print(t['id']); break
+          ")
+          echo "--- attempting mutation on the BOT thread ($TID) regardless of viewerCanResolve ---"
+          gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}' -f id="$TID" \
+            && echo "MUTATION SUCCEEDED" || echo "MUTATION FAILED"
